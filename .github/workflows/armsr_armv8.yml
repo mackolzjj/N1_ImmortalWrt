@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write        # 删除旧缓存需要；缺这一条 gh api -X DELETE 会 403
 
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -254,7 +255,8 @@ jobs:
         run: |
           set -euo pipefail
           repo="${{ github.repository }}"
-          keep=1
+          # 留 2 条：构建失败时 GitHub 不会保存新缓存，只留 1 条就把可回退的那份也删了
+          keep=2
           for prefix in "ccache-n1-immortalwrt-" "dl-n1-immortalwrt-" "cargo-n1-immortalwrt-"; do
             mapfile -t ids < <(gh api "repos/${repo}/actions/caches?per_page=100" \
               --jq ".actions_caches[] | select(.key | startswith(\"${prefix}\")) | [.created_at, .id] | @tsv" \
@@ -263,6 +265,8 @@ jobs:
             echo "${prefix}* 共 ${total} 条，保留最近 ${keep} 条"
             if [ "${total}" -le "${keep}" ]; then continue; fi
             for id in "${ids[@]:${keep}}"; do
-              gh api -X DELETE "repos/${repo}/actions/caches/${id}" >/dev/null && echo "  删除 id=${id}"
+              # 清缓存失败只记一笔，不把整轮构建判红
+              gh api -X DELETE "repos/${repo}/actions/caches/${id}" >/dev/null \
+                && echo "  删除 id=${id}" || echo "  ! 删除 id=${id} 失败（忽略）"
             done
           done
